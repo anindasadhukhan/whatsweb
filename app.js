@@ -2,6 +2,7 @@ import { ref, set, get, push, onValue, onChildAdded } from "https://www.gstatic.
 import { db } from "./firebase-config.js";
 import { compressAvatar, compressChatPhoto, readMediaFile, formatFileSize } from "./media.js";
 import { createVoiceRecorder, formatDuration } from "./voice.js";
+import { initMoments } from "./moments.js";
 
 // State
 let currentUser = null;
@@ -9,6 +10,7 @@ let activePartner = null;
 let unsubscribeMessages = null;
 let unsubscribeChatList = null;
 let uploadedPhotoBase64 = "";
+let unsubscribeMoments = null;
 
 // DOM Elements
 const authScreen = document.getElementById("auth-screen");
@@ -150,6 +152,7 @@ function loginSuccess(userData) {
   document.getElementById("my-uid").textContent = userData.userId;
   document.getElementById("my-avatar").src = userData.photo || defaultAvatar(userData.userId);
   loadChatList();
+  unsubscribeMoments = initMoments(userData);
 }
 
 // Logout
@@ -157,6 +160,7 @@ document.getElementById("btn-logout").onclick = () => {
   localStorage.removeItem("whatsweb_uid");
   if (unsubscribeMessages) unsubscribeMessages();
   if (unsubscribeChatList) unsubscribeChatList();
+  if (unsubscribeMoments) unsubscribeMoments();
   location.reload();
 };
 
