@@ -317,16 +317,33 @@ async function pushMessage(payload, previewLabel) {
   ]);
 }
 
-// Typing onujayi Send ar Media button toggle kora
+// টাইপিং অনুযায়ী Send ও Media বাটন টগল + অটো-এক্সপ্যান্ড textarea
 const msgFormEl = document.getElementById("message-form");
 const msgInputEl = document.getElementById("message-input");
+const MAX_INPUT_HEIGHT = 120;
+
+function autoResizeInput() {
+  msgInputEl.style.height = "auto";
+  const newHeight = Math.min(msgInputEl.scrollHeight, MAX_INPUT_HEIGHT);
+  msgInputEl.style.height = newHeight + "px";
+  msgInputEl.style.overflowY = msgInputEl.scrollHeight > MAX_INPUT_HEIGHT ? "auto" : "hidden";
+}
 
 function updateInputBarState() {
   const hasText = msgInputEl.value.trim().length > 0;
   msgFormEl.classList.toggle("typing", hasText);
+  autoResizeInput();
 }
 
 msgInputEl.addEventListener("input", updateInputBarState);
+
+// ডেস্কটপে Enter চাপলে সেন্ড হবে, Shift+Enter চাপলে নতুন লাইন (মোবাইলে Enter চাপলে নতুন লাইন)
+msgInputEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && window.innerWidth > 720) {
+    e.preventDefault();
+    msgFormEl.requestSubmit();
+  }
+});
 
 // Send Text Message
 msgFormEl.addEventListener("submit", async (e) => {
