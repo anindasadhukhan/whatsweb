@@ -3,14 +3,15 @@ import { db } from "./firebase-config.js";
 import { compressAvatar, compressChatPhoto, readMediaFile, formatFileSize } from "./media.js";
 import { createVoiceRecorder, formatDuration } from "./voice.js";
 import { initMoments } from "./moments.js";
+import { initProfileEditor } from "./profile.js";
 
 // State
 let currentUser = null;
 let activePartner = null;
 let unsubscribeMessages = null;
 let unsubscribeChatList = null;
-let uploadedPhotoBase64 = "";
 let unsubscribeMoments = null;
+let uploadedPhotoBase64 = "";
 
 // DOM Elements
 const authScreen = document.getElementById("auth-screen");
@@ -29,8 +30,12 @@ async function hashPassword(password) {
   return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-function defaultAvatar(uid) {
-  return `https://ui-avatars.com/api/?name=${encodeURIComponent(uid)}&background=FF7A00&color=fff`;
+function defaultAvatar(label) {
+  return `https://ui-avatars.com/api/?name=${encodeURIComponent(label)}&background=FF7A00&color=fff`;
+}
+
+function displayName(user) {
+  return user.name || user.userId;
 }
 
 // Auth Tab Switching
@@ -50,7 +55,7 @@ document.getElementById("tab-signup").onclick = () => {
   authError.textContent = "";
 };
 
-// Profile Photo Preview
+// Profile Photo Preview on Sign Up
 document.getElementById("signup-photo").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -67,7 +72,9 @@ signupForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   authError.textContent = "";
 
+  const nameInput = document.getElementById("signup-name");
   const uid = document.getElementById("signup-uid").value.trim().toLowerCase();
+  const fullName = nameInput ? nameInput.value.trim() || uid : uid;
   const mobile = document.getElementById("signup-mobile").value.replace(/\D/g, "");
   const password = document.getElementById("signup-password").value;
 
@@ -100,9 +107,10 @@ signupForm.addEventListener("submit", async (e) => {
 
   const userData = {
     userId: uid,
+    name: fullName,
     mobile,
     passwordHash: await hashPassword(password),
-    photo: uploadedPhotoBase64 || defaultAvatar(uid),
+    photo: uploadedPhotoBase64 || defaultAvatar(fullName),
     createdAt: Date.now()
   };
 
@@ -144,16 +152,44 @@ loginForm.addEventListener("submit", async (e) => {
   loginSuccess(userData);
 });
 
+function renderSidebarHeader(userData) {
+  document.getElementById("my-uid").textContent = displayName(userData);
+  const handleEl = document.getElementById("my-handle");
+  if (handleEl) handleEl.textContent = `@${userData.userId} • Edit`;
+  document.getElementById("my-avatar").src = userData.photo || defaultAvatar(displayName(userData));
+}
+
 function loginSuccess(userData) {
   currentUser = userData;
   localStorage.setItem("whatsweb_uid", userData.userId);
   authScreen.classList.add("hidden");
   appScreen.classList.remove("hidden");
-  document.getElementById("my-uid").textContent = userData.userId;
-  document.getElementById("my-avatar").src = userData.photo || defaultAvatar(userData.userId);
+  renderSidebarHeader(userData);
   loadChatList();
+  if (unsubscribeMoments) unsubscribeMoments();
   unsubscribeMoments = initMoments(userData);
 }
+
+// Initialize Profile Editor (Name, Photo, Username)
+initProfileEditor(
+  () => currentUser,
+  (updatedUser, usernameChanged) => {
+    currentUser = updatedUser;
+    renderSidebarHeader(updatedUser);
+
+    if (usernameChanged) {
+      activePartner = null;
+      if (unsubscribeMessages) unsubscribeMessages();
+      document.getElementById("active-chat").classList.add("hidden");
+      document.getElementById("no-chat-selected").classList.remove("hidden");
+      appScreen.classList.remove("mobile-chat-open");
+    }
+
+    loadChatList();
+    if (unsubscribeMoments) unsubscribeMoments();
+    unsubscribeMoments = initMoments(updatedUser);
+  }
+);
 
 // Logout
 document.getElementById("btn-logout").onclick = () => {
@@ -166,6 +202,7 @@ document.getElementById("btn-logout").onclick = () => {
 
 // Load User's Chat List (Real-time)
 function loadChatList() {
+  if (unsubscribeChatList) unsubscribeChatList();
   const listEl = document.getElementById("chat-list");
   unsubscribeChatList = onValue(ref(db, `user_chats/${currentUser.userId}`), async (snapshot) => {
     const data = snapshot.val();
@@ -185,13 +222,13 @@ function loadChatList() {
       item.className = "chat-item" + (activePartner?.userId === partnerId ? " active" : "");
 
       const img = document.createElement("img");
-      img.src = pData.photo || defaultAvatar(partnerId);
+      img.src = pData.photo || defaultAvatar(displayName(pData));
 
       const info = document.createElement("div");
       info.className = "chat-item-info";
 
       const title = document.createElement("h4");
-      title.textContent = pData.userId;
+      title.textContent = displayName(pData);
 
       const lastMsg = document.createElement("p");
       lastMsg.textContent = meta.lastMessage || "Start chatting...";
@@ -204,7 +241,7 @@ function loadChatList() {
   });
 }
 
-// Render Message Bubble (Text, Photo, Video, or Document)
+// Render Message Bubble
 function renderMessage(msg, messagesBox) {
   const div = document.createElement("div");
   div.className = "msg " + (msg.sender === currentUser.userId ? "sent" : "received");
@@ -252,15 +289,13 @@ function renderMessage(msg, messagesBox) {
     meta.append(name, size);
     link.append(icon, meta);
     div.appendChild(link);
-  
   } else if (type === "audio" && msg.fileData) {
     const audio = document.createElement("audio");
     audio.src = msg.fileData;
     audio.controls = true;
     audio.className = "msg-audio";
     div.appendChild(audio);
-  } 
-  else {
+  } else {
     const textNode = document.createElement("span");
     textNode.textContent = msg.text || "";
     div.appendChild(textNode);
@@ -282,9 +317,11 @@ function openChat(partnerData) {
   document.getElementById("active-chat").classList.remove("hidden");
   appScreen.classList.add("mobile-chat-open");
 
-  document.getElementById("partner-uid").textContent = partnerData.userId;
-  document.getElementById("partner-mobile").textContent = partnerData.mobile || "";
-  document.getElementById("partner-avatar").src = partnerData.photo || defaultAvatar(partnerData.userId);
+  document.getElementById("partner-uid").textContent = displayName(partnerData);
+  const subParts = [`@${partnerData.userId}`];
+  if (partnerData.mobile) subParts.push(partnerData.mobile);
+  document.getElementById("partner-mobile").textContent = subParts.join(" • ");
+  document.getElementById("partner-avatar").src = partnerData.photo || defaultAvatar(displayName(partnerData));
 
   const messagesBox = document.getElementById("messages-box");
   messagesBox.innerHTML = "";
@@ -297,7 +334,7 @@ function openChat(partnerData) {
   });
 }
 
-// Core Send Helper (supports text & media)
+// Core Send Helper
 async function pushMessage(payload, previewLabel) {
   if (!activePartner) return;
   const roomId = [currentUser.userId, activePartner.userId].sort().join("_");
@@ -321,7 +358,7 @@ async function pushMessage(payload, previewLabel) {
   ]);
 }
 
-// টাইপিং অনুযায়ী Send ও Media বাটন টগল + অটো-এক্সপ্যান্ড textarea
+// Dynamic Input Bar + Auto-Expand Textarea
 const msgFormEl = document.getElementById("message-form");
 const msgInputEl = document.getElementById("message-input");
 const MAX_INPUT_HEIGHT = 120;
@@ -341,7 +378,6 @@ function updateInputBarState() {
 
 msgInputEl.addEventListener("input", updateInputBarState);
 
-// ডেস্কটপে Enter চাপলে সেন্ড হবে, Shift+Enter চাপলে নতুন লাইন (মোবাইলে Enter চাপলে নতুন লাইন)
 msgInputEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && window.innerWidth > 720) {
     e.preventDefault();
@@ -349,7 +385,6 @@ msgInputEl.addEventListener("keydown", (e) => {
   }
 });
 
-// Send Text Message
 msgFormEl.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = msgInputEl.value.trim();
@@ -359,7 +394,7 @@ msgFormEl.addEventListener("submit", async (e) => {
   await pushMessage({ type: "text", text }, text);
 });
 
-// Wire up the 3 Media Icon Buttons
+// Media Upload Buttons
 const inputPhoto = document.getElementById("input-photo");
 const inputVideo = document.getElementById("input-video");
 const inputDoc = document.getElementById("input-doc");
@@ -403,23 +438,24 @@ async function handleMediaUpload(file, type) {
   }
 }
 
-inputPhoto.onchange = (e) => {
-  handleMediaUpload(e.target.files[0], "image");
+inputPhoto.onchange = async (e) => {
+  const file = e.target.files?.[0];
+  if (file) await handleMediaUpload(file, "image");
   e.target.value = "";
 };
-inputVideo.onchange = (e) => {
-  handleMediaUpload(e.target.files[0], "video");
+inputVideo.onchange = async (e) => {
+  const file = e.target.files?.[0];
+  if (file) await handleMediaUpload(file, "video");
   e.target.value = "";
 };
-inputDoc.onchange = (e) => {
-  handleMediaUpload(e.target.files[0], "document");
+inputDoc.onchange = async (e) => {
+  const file = e.target.files?.[0];
+  if (file) await handleMediaUpload(file, "document");
   e.target.value = "";
 };
 
-// Close Lightbox on click
+// Lightbox & Mobile Back
 lightboxModal.onclick = () => lightboxModal.classList.add("hidden");
-
-// Mobile Back Button
 document.getElementById("btn-back").onclick = () => {
   appScreen.classList.remove("mobile-chat-open");
 };
@@ -440,7 +476,7 @@ document.getElementById("btn-cancel-modal").onclick = () => modal.classList.add(
 
 document.getElementById("btn-start-chat").onclick = async () => {
   searchError.textContent = "";
-  const query = searchInput.value.trim().toLowerCase();
+  const query = searchInput.value.trim().toLowerCase().replace(/^@/, "");
   if (!query) return;
 
   let targetUid = query;
@@ -469,7 +505,6 @@ document.getElementById("btn-start-chat").onclick = async () => {
 };
 
 // Voice Message Recording
-const messageForm = document.getElementById("message-form");
 const recordingBar = document.getElementById("recording-bar");
 const recTimer = document.getElementById("rec-timer");
 
@@ -481,7 +516,7 @@ const recorder = createVoiceRecorder({
 });
 
 function showRecordingUI(active) {
-  messageForm.classList.toggle("hidden", active);
+  msgFormEl.classList.toggle("hidden", active);
   recordingBar.classList.toggle("hidden", !active);
 }
 
@@ -525,7 +560,6 @@ async function sendVoiceNote() {
 }
 
 document.getElementById("btn-rec-send").onclick = sendVoiceNote;
-
 
 // Auto-Login on Page Refresh
 (async function initSession() {
