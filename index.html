@@ -9,6 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css?v=6" />
   <link rel="stylesheet" href="moments.css?v=1" />
+  <link rel="stylesheet" href="chat-actions.css?v=1" />
 </head>
 <body>
 
@@ -86,16 +87,49 @@
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
           </button>
           <img id="partner-avatar" src="" alt="Partner" />
-          <div>
+          <div class="chat-header-info">
             <h3 id="partner-uid"></h3>
             <span id="partner-mobile" class="sub-text"></span>
           </div>
+
+          <!-- Three-Dots Options Menu -->
+          <div class="chat-header-actions">
+            <button type="button" id="btn-chat-menu" class="btn-header-dots" title="Chat Options" aria-label="Chat Options">⋮</button>
+            <div id="chat-menu-dropdown" class="chat-menu-dropdown hidden">
+              <button type="button" class="chat-menu-item" data-action="search">🔍 Search</button>
+              <button type="button" class="chat-menu-item" data-action="mute">🔕 <span id="menu-mute-label">Mute notifications</span></button>
+              <button type="button" class="chat-menu-item" data-action="clear">🧹 Clear chat</button>
+              <button type="button" class="chat-menu-item danger" data-action="block">🚫 <span id="menu-block-label">Block user</span></button>
+            </div>
+          </div>
         </header>
+
+        <!-- In-Chat Search Bar -->
+        <div id="chat-search-bar" class="chat-search-bar hidden">
+          <input type="text" id="chat-search-input" placeholder="Search in chat..." />
+          <span id="search-count" class="search-count"></span>
+          <button type="button" id="btn-search-prev" class="search-nav-btn" title="Previous">↑</button>
+          <button type="button" id="btn-search-next" class="search-nav-btn" title="Next">↓</button>
+          <button type="button" id="btn-search-close" class="search-nav-btn" title="Close">✕</button>
+        </div>
+
+        <!-- Sticky Pinned Message Banner -->
+        <div id="pinned-banner" class="pinned-banner hidden">
+          <div class="pinned-bar-accent"></div>
+          <div class="pinned-bar-body">
+            <div id="pinned-bar-title" class="pinned-bar-title">📌 Pinned</div>
+            <div id="pinned-bar-text" class="pinned-bar-text"></div>
+          </div>
+          <button type="button" id="btn-unpin-banner" class="btn-unpin-banner" title="Unpin">✕</button>
+        </div>
 
         <div id="messages-box" class="messages-box"></div>
 
         <!-- Upload Progress Indicator -->
         <div id="upload-status" class="upload-status hidden">Sending attachment...</div>
+
+        <!-- Blocked Banner -->
+        <div id="blocked-banner" class="blocked-banner hidden"></div>
 
         <!-- Message Input Bar -->
         <form id="message-form" class="message-input-area">
@@ -189,6 +223,6 @@
     <img id="lightbox-img" class="lightbox-img" src="" alt="Full preview" />
   </div>
 
-  <script type="module" src="app.js?v=8"></script>
+  <script type="module" src="app.js?v=9"></script>
 </body>
 </html>
