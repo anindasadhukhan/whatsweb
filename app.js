@@ -1,9 +1,10 @@
-import { ref, set, get, push, onValue, onChildAdded } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+import { ref, set, get, push, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 import { db } from "./firebase-config.js";
 import { compressAvatar, compressChatPhoto, readMediaFile, formatFileSize } from "./media.js";
 import { createVoiceRecorder, formatDuration } from "./voice.js";
 import { initMoments } from "./moments.js";
 import { initProfileEditor } from "./profile.js";
+import { initChatActions } from "./chat-actions.js";
 
 // State
 let currentUser = null;
@@ -12,6 +13,7 @@ let unsubscribeMessages = null;
 let unsubscribeChatList = null;
 let unsubscribeMoments = null;
 let uploadedPhotoBase64 = "";
+let lastSeenChatTimestamps = new Map();
 
 // DOM Elements
 const authScreen = document.getElementById("auth-screen");
@@ -37,6 +39,16 @@ function defaultAvatar(label) {
 function displayName(user) {
   return user.name || user.userId;
 }
+
+// Initialize Chat Actions (Delete for everyone, Edit, Pin, Search, Mute, Clear, Block)
+const chatActions = initChatActions({
+  getCurrentUser: () => currentUser,
+  getActivePartner: () => activePartner,
+  getMessagesBox: () => document.getElementById("messages-box"),
+  onRoomStateChange: () => {
+    if (activePartner) subscribeRoomMessages(activePartner, false);
+  }
+});
 
 // Auth Tab Switching
 document.getElementById("tab-login").onclick = () => {
@@ -180,6 +192,7 @@ initProfileEditor(
     if (usernameChanged) {
       activePartner = null;
       if (unsubscribeMessages) unsubscribeMessages();
+      chatActions.unbindRoom();
       document.getElementById("active-chat").classList.add("hidden");
       document.getElementById("no-chat-selected").classList.remove("hidden");
       appScreen.classList.remove("mobile-chat-open");
@@ -197,17 +210,21 @@ document.getElementById("btn-logout").onclick = () => {
   if (unsubscribeMessages) unsubscribeMessages();
   if (unsubscribeChatList) unsubscribeChatList();
   if (unsubscribeMoments) unsubscribeMoments();
+  chatActions.unbindRoom();
   location.reload();
 };
 
-// Load User's Chat List (Real-time)
+// Load User's Chat List (Real-time + Mute Indicator + Sound Alert)
 function loadChatList() {
   if (unsubscribeChatList) unsubscribeChatList();
   const listEl = document.getElementById("chat-list");
+  let initialLoad = true;
+
   unsubscribeChatList = onValue(ref(db, `user_chats/${currentUser.userId}`), async (snapshot) => {
     const data = snapshot.val();
     if (!data) {
       listEl.innerHTML = `<p class="empty-hint">No chats yet. Tap <strong>+</strong> to start messaging.</p>`;
+      initialLoad = false;
       return;
     }
 
@@ -215,6 +232,13 @@ function loadChatList() {
     listEl.innerHTML = "";
 
     for (const [partnerId, meta] of partners) {
+      const prevTs = lastSeenChatTimestamps.get(partnerId) || 0;
+      const newTs = meta.timestamp || 0;
+      if (!initialLoad && newTs > prevTs && !meta.muted && activePartner?.userId !== partnerId) {
+        chatActions.playNotificationTone();
+      }
+      lastSeenChatTimestamps.set(partnerId, newTs);
+
       const pSnap = await get(ref(db, `users/${partnerId}`));
       const pData = pSnap.exists() ? pSnap.val() : { userId: partnerId, photo: defaultAvatar(partnerId), mobile: "" };
 
@@ -228,7 +252,7 @@ function loadChatList() {
       info.className = "chat-item-info";
 
       const title = document.createElement("h4");
-      title.textContent = displayName(pData);
+      title.textContent = displayName(pData) + (meta.muted ? " 🔕" : "");
 
       const lastMsg = document.createElement("p");
       lastMsg.textContent = meta.lastMessage || "Start chatting...";
@@ -238,11 +262,13 @@ function loadChatList() {
       item.onclick = () => openChat(pData);
       listEl.appendChild(item);
     }
+
+    initialLoad = false;
   });
 }
 
-// Render Message Bubble
-function renderMessage(msg, messagesBox) {
+// Render Single Message Bubble
+function renderMessage(msgId, msg, messagesBox) {
   const div = document.createElement("div");
   div.className = "msg " + (msg.sender === currentUser.userId ? "sent" : "received");
 
@@ -297,17 +323,65 @@ function renderMessage(msg, messagesBox) {
     div.appendChild(audio);
   } else {
     const textNode = document.createElement("span");
+    textNode.className = "msg-text-body";
     textNode.textContent = msg.text || "";
     div.appendChild(textNode);
+  }
+
+  const footerMeta = document.createElement("div");
+  footerMeta.className = "msg-footer-meta";
+
+  if (msg.edited) {
+    const editedBadge = document.createElement("span");
+    editedBadge.textContent = "edited";
+    footerMeta.appendChild(editedBadge);
   }
 
   const timeNode = document.createElement("span");
   timeNode.className = "msg-time";
   timeNode.textContent = new Date(msg.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  footerMeta.appendChild(timeNode);
 
-  div.appendChild(timeNode);
+  div.appendChild(footerMeta);
+  chatActions.attachBubbleActions(div, msgId, msg);
   messagesBox.appendChild(div);
-  messagesBox.scrollTop = messagesBox.scrollHeight;
+}
+
+// Subscribe to Room Messages (Live updates for new, edited, and deleted messages)
+function subscribeRoomMessages(partnerData, scrollToBottomOnInit = true) {
+  if (unsubscribeMessages) unsubscribeMessages();
+  const messagesBox = document.getElementById("messages-box");
+  const roomId = [currentUser.userId, partnerData.userId].sort().join("_");
+  let lastMsgId = null;
+
+  unsubscribeMessages = onValue(ref(db, `chats/${roomId}`), (snap) => {
+    const wasNearBottom =
+      messagesBox.scrollHeight - messagesBox.scrollTop - messagesBox.clientHeight < 90;
+    const prevScrollTop = messagesBox.scrollTop;
+
+    messagesBox.innerHTML = "";
+    const raw = snap.val() || {};
+    const clearedAt = chatActions.getClearedAt();
+
+    const entries = Object.entries(raw)
+      .filter(([, m]) => (m.timestamp || 0) > clearedAt)
+      .sort((a, b) => (a[1].timestamp || 0) - (b[1].timestamp || 0));
+
+    for (const [msgId, msg] of entries) {
+      renderMessage(msgId, msg, messagesBox);
+    }
+
+    chatActions.applySearchHighlights();
+
+    const newestId = entries.length ? entries.at(-1)[0] : null;
+    if (scrollToBottomOnInit || (newestId && newestId !== lastMsgId && wasNearBottom)) {
+      messagesBox.scrollTop = messagesBox.scrollHeight;
+      scrollToBottomOnInit = false;
+    } else {
+      messagesBox.scrollTop = prevScrollTop;
+    }
+    lastMsgId = newestId;
+  });
 }
 
 // Open Chat Room
@@ -323,15 +397,8 @@ function openChat(partnerData) {
   document.getElementById("partner-mobile").textContent = subParts.join(" • ");
   document.getElementById("partner-avatar").src = partnerData.photo || defaultAvatar(displayName(partnerData));
 
-  const messagesBox = document.getElementById("messages-box");
-  messagesBox.innerHTML = "";
-
-  if (unsubscribeMessages) unsubscribeMessages();
-
-  const roomId = [currentUser.userId, partnerData.userId].sort().join("_");
-  unsubscribeMessages = onChildAdded(ref(db, `chats/${roomId}`), (snap) => {
-    renderMessage(snap.val(), messagesBox);
-  });
+  chatActions.bindRoom(partnerData);
+  subscribeRoomMessages(partnerData, true);
 }
 
 // Core Send Helper
