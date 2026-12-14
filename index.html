@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=6" />
   <link rel="stylesheet" href="moments.css?v=1" />
 </head>
 <body>
@@ -38,6 +38,7 @@
           <label for="signup-photo" class="upload-label">Choose Profile Photo</label>
           <input type="file" id="signup-photo" accept="image/*" hidden />
         </div>
+        <input type="text" id="signup-name" maxlength="40" placeholder="Full Name (e.g. Aninda Sadhukhan)" required />
         <input type="text" id="signup-uid" placeholder="User ID (letters, numbers, _)" required />
         <input type="tel" id="signup-mobile" placeholder="Mobile Number (10 digits)" required />
         <input type="password" id="signup-password" placeholder="Password (min 6 chars)" required />
@@ -53,11 +54,11 @@
     <!-- Sidebar -->
     <aside id="sidebar" class="sidebar">
       <header class="sidebar-header">
-        <div class="user-profile">
+        <div id="btn-edit-profile" class="user-profile" style="cursor:pointer;" title="Edit Profile">
           <img id="my-avatar" src="" alt="Me" />
           <div>
             <h3 id="my-uid"></h3>
-            <span class="brand-tag">WhatsWeb</span>
+            <span id="my-handle" class="brand-tag">Edit Profile ✎</span>
           </div>
         </div>
         <div class="header-actions">
@@ -188,7 +189,6 @@
     <img id="lightbox-img" class="lightbox-img" src="" alt="Full preview" />
   </div>
 
-  <script type="module" src="app.js?v=4"></script>
-  <script type="module" src="app.js?v=7"></script>
+  <script type="module" src="app.js?v=8"></script>
 </body>
 </html>
